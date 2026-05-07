@@ -1,0 +1,879 @@
+= Specification: Model Railroad Timetable App
+:toc:
+:toc-title: Contents
+:toclevels: 3
+:icons: font
+:source-highlighter: rouge
+
+// ============================================================
+// 1. Persona Use Cases (Cockburn Fully Dressed)
+// ============================================================
+
+== 1. Persona Use Cases
+
+Use cases are at *User Goal* level.
+Primary actor is the Hobbyist unless noted otherwise.
+The Agent (Claude Code) triggers the same goals through the REST API.
+
+---
+
+=== UC-01: Create a Station
+
+[cols="1,3"]
+|===
+| Primary Actor | Hobbyist or Agent
+| Precondition | The system is running and reachable
+| Trigger | Actor wants to add a new named stop to the railroad network
+|===
+
+*Main Success Scenario:*
+
+. Actor submits a station name.
+. System validates the name is non-empty and not already in use.
+. System persists the station and returns its assigned ID.
+. Actor receives confirmation with the new station's ID and name.
+
+*Extensions:*
+
+[cols="1,3"]
+|===
+| 2a. Name is blank | System returns 400 with field error on `name`. Use case ends.
+| 2b. Name already exists | System returns 409. Use case ends.
+|===
+
+*Postconditions:*
+
+* Station exists in the system and is available for use in timetables.
+
+*Business Rules:* BR-S01
+
+---
+
+=== UC-02: Create a Train
+
+[cols="1,3"]
+|===
+| Primary Actor | Hobbyist or Agent
+| Precondition | The system is running and reachable
+| Trigger | Actor wants to register a new named train service
+|===
+
+*Main Success Scenario:*
+
+. Actor submits a train name.
+. System validates the name is non-empty and not already in use.
+. System persists the train and returns its assigned ID.
+. Actor receives confirmation with the new train's ID and name.
+
+*Extensions:*
+
+[cols="1,3"]
+|===
+| 2a. Name is blank | System returns 400 with field error on `name`. Use case ends.
+| 2b. Name already exists | System returns 409. Use case ends.
+|===
+
+*Postconditions:*
+
+* Train exists in the system and can be assigned timetables.
+
+*Business Rules:* BR-T01
+
+---
+
+=== UC-03: Schedule a Train
+
+[cols="1,3"]
+|===
+| Primary Actor | Hobbyist or Agent
+| Precondition | At least one train and at least two stations exist
+| Trigger | Actor wants to define a timetable for a train
+|===
+
+*Main Success Scenario:*
+
+. Actor submits a train ID and an ordered list of stops, each with a station ID, arrival time, and departure time.
+. System validates that the referenced train and all referenced stations exist.
+. System validates the stop list against BR-01 through BR-05.
+. System checks that the new timetable does not overlap any existing timetable for the same train (BR-02).
+. System persists the timetable with stops in the submitted order.
+. Actor receives the new timetable ID and the full stop list with times.
+
+*Extensions:*
+
+[cols="1,3"]
+|===
+| 2a. Train not found | System returns 404. Use case ends.
+| 2b. Any station not found | System returns 404 with the unknown station ID. Use case ends.
+| 3a. BR-01 violated | System returns 400 with rule ID and stop index. Use case ends.
+| 3b. BR-03 violated | System returns 400: fewer than two stops submitted. Use case ends.
+| 3c. BR-05 violated | System returns 400 with rule ID and the two stop indices. Use case ends.
+| 4a. BR-02 violated | System returns 409 with the ID of the conflicting timetable. Use case ends.
+|===
+
+*Postconditions:*
+
+* Timetable exists, linked to the train, with stops in the correct order.
+* The timetable's time window does not overlap any other timetable for the same train.
+
+*Business Rules:* BR-01, BR-02, BR-03, BR-04, BR-05
+
+---
+
+=== UC-04: View a Train's Timetable
+
+[cols="1,3"]
+|===
+| Primary Actor | Hobbyist or Agent
+| Precondition | The train exists and has at least one timetable
+| Trigger | Actor wants to see the scheduled stops for a train
+|===
+
+*Main Success Scenario:*
+
+. Actor submits a train ID.
+. System returns all timetables for that train, each with stops in order, including station names, arrival times, and departure times.
+
+*Extensions:*
+
+[cols="1,3"]
+|===
+| 1a. Train not found | System returns 404. Use case ends.
+| 1b. Train has no timetables | System returns an empty list with 200. Use case ends.
+|===
+
+*Postconditions:* None (read-only).
+
+---
+
+// ============================================================
+// 2. System Use Cases (per API Endpoint)
+// ============================================================
+
+== 2. System Use Cases
+
+Each system use case describes one REST endpoint: input, validation, processing, output, and error responses.
+
+---
+
+=== SYS-01: Create Station — POST /api/stations
+
+*Input:*
+[source,json]
+----
+{ "name": "Hamburg Hbf" }
+----
+
+*Validation:*
+
+[cols="1,3,1"]
+|===
+| Field | Rule | Error
+| `name` | Required, non-blank | 400
+| `name` | Unique across all stations | 409
+|===
+
+*Processing:*
+
+. Persist a new `Station` with the given name.
+. Return the persisted entity as a DTO.
+
+*Output:*
+[source,json]
+----
+HTTP 201 Created
+{ "id": 1, "name": "Hamburg Hbf" }
+----
+
+*Error Responses:*
+[source,json]
+----
+HTTP 400  { "field": "name", "message": "Name must not be blank" }
+HTTP 409  { "message": "Station 'Hamburg Hbf' already exists" }
+----
+
+---
+
+=== SYS-02: List Stations — GET /api/stations
+
+*Input:* None
+
+*Processing:* Return all stations ordered by ID ascending.
+
+*Output:*
+[source,json]
+----
+HTTP 200
+[
+  { "id": 1, "name": "Hamburg Hbf" },
+  { "id": 2, "name": "Bremen Hbf" }
+]
+----
+
+Empty list when no stations exist (never 404).
+
+---
+
+=== SYS-03: Get Station by ID — GET /api/stations/{id}
+
+*Input:* `id` — path parameter (Long)
+
+*Processing:* Look up station by ID.
+
+*Output:*
+[source,json]
+----
+HTTP 200  { "id": 1, "name": "Hamburg Hbf" }
+HTTP 404  { "message": "Station 1 not found" }
+----
+
+---
+
+=== SYS-04: Create Train — POST /api/trains
+
+*Input:*
+[source,json]
+----
+{ "name": "IC 42" }
+----
+
+*Validation:*
+
+[cols="1,3,1"]
+|===
+| Field | Rule | Error
+| `name` | Required, non-blank | 400
+| `name` | Unique across all trains | 409
+|===
+
+*Processing:* Persist a new `Train`.
+
+*Output:*
+[source,json]
+----
+HTTP 201 Created
+{ "id": 1, "name": "IC 42" }
+----
+
+*Error Responses:*
+[source,json]
+----
+HTTP 400  { "field": "name", "message": "Name must not be blank" }
+HTTP 409  { "message": "Train 'IC 42' already exists" }
+----
+
+---
+
+=== SYS-05: List Trains — GET /api/trains
+
+*Input:* None
+
+*Processing:* Return all trains ordered by ID ascending.
+
+*Output:*
+[source,json]
+----
+HTTP 200
+[
+  { "id": 1, "name": "IC 42" },
+  { "id": 2, "name": "RE 7" }
+]
+----
+
+---
+
+=== SYS-06: Get Train by ID — GET /api/trains/{id}
+
+*Input:* `id` — path parameter (Long)
+
+*Output:*
+[source,json]
+----
+HTTP 200  { "id": 1, "name": "IC 42" }
+HTTP 404  { "message": "Train 1 not found" }
+----
+
+---
+
+=== SYS-07: Create Timetable — POST /api/timetables
+
+*Input:*
+[source,json]
+----
+{
+  "trainId": 1,
+  "stops": [
+    { "stationId": 1, "arrivalTime": "09:00", "departureTime": "09:05" },
+    { "stationId": 2, "arrivalTime": "09:30", "departureTime": "09:35" },
+    { "stationId": 3, "arrivalTime": "10:00", "departureTime": "10:00" }
+  ]
+}
+----
+
+Stop order is determined by the array position (index 0 = first stop).
+Times use `HH:mm` format (24-hour clock).
+
+*Validation:*
+
+[cols="1,3,1"]
+|===
+| Field | Rule | Error
+| `trainId` | Required; train must exist | 400 / 404
+| `stops` | Must contain at least 2 entries (BR-03) | 400
+| `stops[i].stationId` | Must reference an existing station | 404
+| `stops[i].arrivalTime` | Required; format `HH:mm` | 400
+| `stops[i].departureTime` | Required; format `HH:mm` | 400
+| `stops[i].arrivalTime` ≤ `stops[i].departureTime` | BR-01 | 400
+| `stops[i].departureTime` ≤ `stops[i+1].arrivalTime` | BR-05 | 400
+| No time window overlap with existing timetables for `trainId` | BR-02 | 409
+|===
+
+The *time window* of a timetable spans from `stops[0].departureTime` to `stops[last].arrivalTime`.
+
+*Processing:*
+
+. Resolve `trainId` to a `Train` entity.
+. Resolve each `stationId` to a `Station` entity.
+. Enforce BR-03, BR-01, BR-05 in that order (cheapest checks first).
+. Query for overlapping timetables (BR-02).
+. Persist `Timetable` with `Stop` entries at their explicit order indices.
+
+*Output:*
+[source,json]
+----
+HTTP 201 Created
+{
+  "id": 7,
+  "trainId": 1,
+  "trainName": "IC 42",
+  "stops": [
+    { "order": 0, "stationId": 1, "stationName": "Hamburg Hbf",
+      "arrivalTime": "09:00", "departureTime": "09:05" },
+    { "order": 1, "stationId": 2, "stationName": "Bremen Hbf",
+      "arrivalTime": "09:30", "departureTime": "09:35" },
+    { "order": 2, "stationId": 3, "stationName": "Dortmund Hbf",
+      "arrivalTime": "10:00", "departureTime": "10:00" }
+  ]
+}
+----
+
+*Error Responses:*
+[source,json]
+----
+HTTP 400  { "rule": "BR-03", "message": "Timetable must have at least 2 stops" }
+HTTP 400  { "rule": "BR-01", "field": "stops[1].arrivalTime",
+            "message": "Arrival 10:30 is after departure 10:00 at stop 1 (Bremen Hbf)" }
+HTTP 400  { "rule": "BR-05", "field": "stops[1].departureTime",
+            "message": "Departure 09:35 at stop 1 is after arrival 09:30 at stop 2" }
+HTTP 404  { "message": "Train 99 not found" }
+HTTP 404  { "message": "Station 99 not found (referenced at stops[2])" }
+HTTP 409  { "rule": "BR-02",
+            "message": "Time window overlaps timetable 3 for train IC 42",
+            "conflictingTimetableId": 3 }
+----
+
+---
+
+=== SYS-08: List Timetables for Train — GET /api/trains/{trainId}/timetables
+
+*Input:* `trainId` — path parameter (Long)
+
+*Processing:*
+
+. Resolve `trainId` to a `Train`; return 404 if not found.
+. Return all timetables for that train, each including the full stop list ordered by `stop.order` ascending.
+
+*Output:*
+[source,json]
+----
+HTTP 200
+[
+  {
+    "id": 7, "trainId": 1, "trainName": "IC 42",
+    "stops": [ { "order": 0, ... }, { "order": 1, ... } ]
+  }
+]
+----
+
+Empty array when no timetables exist (never 404 when the train exists).
+
+*Error Responses:*
+[source,json]
+----
+HTTP 404  { "message": "Train 1 not found" }
+----
+
+---
+
+=== SYS-09: Get Timetable by ID — GET /api/timetables/{id}
+
+*Input:* `id` — path parameter (Long)
+
+*Output:*
+[source,json]
+----
+HTTP 200  { "id": 7, "trainId": 1, "trainName": "IC 42", "stops": [ ... ] }
+HTTP 404  { "message": "Timetable 7 not found" }
+----
+
+Stops are returned ordered by `stop.order` ascending.
+
+---
+
+// ============================================================
+// 3. Business Rules (EARS Syntax)
+// ============================================================
+
+== 3. Business Rules
+
+Rules in EARS syntax (Easy Approach to Requirements Syntax):
+`When <trigger> the system shall <response>.`
+
+=== Timetable Rules
+
+[cols="1,1,4"]
+|===
+| ID | Scope | Rule
+
+| BR-01 | Stop | When a stop is submitted, the system shall reject it if `arrivalTime` is after `departureTime` at the same stop.
+| BR-02 | Timetable | When a timetable is created, the system shall reject it if its time window overlaps an existing timetable for the same train. The time window is `[stops[0].departureTime, stops[last].arrivalTime]`.
+| BR-03 | Timetable | When a timetable is submitted, the system shall reject it if it contains fewer than two stops.
+| BR-04 | Timetable | When a timetable is persisted, the system shall preserve the stop order exactly as submitted.
+| BR-05 | Stop sequence | When two consecutive stops are submitted, the system shall reject the timetable if the departure time of stop _n_ is after the arrival time of stop _n+1_.
+|===
+
+=== Station Rules
+
+[cols="1,1,4"]
+|===
+| ID | Scope | Rule
+| BR-S01 | Station | When a station is created, the system shall reject it if a station with the same name already exists (case-insensitive).
+|===
+
+=== Train Rules
+
+[cols="1,1,4"]
+|===
+| ID | Scope | Rule
+| BR-T01 | Train | When a train is created, the system shall reject it if a train with the same name already exists (case-insensitive).
+|===
+
+---
+
+// ============================================================
+// 4. Activity Diagrams
+// ============================================================
+
+== 4. Activity Diagrams
+
+=== 4.1 Create Timetable
+
+[plantuml, act-create-timetable, svg]
+----
+@startuml
+start
+
+:Receive POST /api/timetables;
+
+:Resolve trainId;
+if (train found?) then (no)
+  :Return 404 Train not found;
+  stop
+endif
+
+:Resolve all stationIds;
+if (all stations found?) then (no)
+  :Return 404 Station not found;
+  stop
+endif
+
+if (stops.size >= 2?) then (no)
+  :Return 400 BR-03;
+  stop
+endif
+
+:For each stop: check arrivalTime <= departureTime;
+if (BR-01 satisfied?) then (no)
+  :Return 400 BR-01 with stop index;
+  stop
+endif
+
+:For each consecutive pair: check departure[n] <= arrival[n+1];
+if (BR-05 satisfied?) then (no)
+  :Return 400 BR-05 with stop indices;
+  stop
+endif
+
+:Query overlapping timetables for train;
+if (no overlap?) then (no)
+  :Return 409 BR-02 with conflicting timetable ID;
+  stop
+endif
+
+:Persist Timetable with ordered Stops;
+:Return 201 with TimetableDTO;
+stop
+
+@enduml
+----
+
+=== 4.2 Create Station
+
+[plantuml, act-create-station, svg]
+----
+@startuml
+start
+
+:Receive POST /api/stations;
+
+if (name non-blank?) then (no)
+  :Return 400 name required;
+  stop
+endif
+
+:Check name uniqueness (case-insensitive);
+if (unique?) then (no)
+  :Return 409 already exists;
+  stop
+endif
+
+:Persist Station;
+:Return 201 with StationDTO;
+stop
+
+@enduml
+----
+
+=== 4.3 Create Train
+
+[plantuml, act-create-train, svg]
+----
+@startuml
+start
+
+:Receive POST /api/trains;
+
+if (name non-blank?) then (no)
+  :Return 400 name required;
+  stop
+endif
+
+:Check name uniqueness (case-insensitive);
+if (unique?) then (no)
+  :Return 409 already exists;
+  stop
+endif
+
+:Persist Train;
+:Return 201 with TrainDTO;
+stop
+
+@enduml
+----
+
+---
+
+// ============================================================
+// 5. Acceptance Criteria (Gherkin)
+// ============================================================
+
+== 5. Acceptance Criteria
+
+=== 5.1 Feature: Station Management
+
+[source,gherkin]
+----
+Feature: Station Management
+  As a hobbyist or agent
+  I want to create and retrieve stations
+  So that I can use them in timetables
+
+  # UC-01 / SYS-01
+  Scenario: Create a station successfully
+    Given the system has no station named "Hamburg Hbf"
+    When I POST /api/stations with body { "name": "Hamburg Hbf" }
+    Then the response status is 201
+    And the response body contains an "id" field
+    And the response body contains { "name": "Hamburg Hbf" }
+
+  # UC-01 / SYS-01 / BR-S01
+  Scenario: Reject duplicate station name
+    Given a station named "Hamburg Hbf" already exists
+    When I POST /api/stations with body { "name": "Hamburg Hbf" }
+    Then the response status is 409
+
+  # UC-01 / SYS-01
+  Scenario: Reject blank station name
+    When I POST /api/stations with body { "name": "" }
+    Then the response status is 400
+    And the response body contains { "field": "name" }
+
+  # SYS-02
+  Scenario: List all stations
+    Given stations "Hamburg Hbf" and "Bremen Hbf" exist
+    When I GET /api/stations
+    Then the response status is 200
+    And the response body is a list containing both stations
+
+  # SYS-02
+  Scenario: List stations returns empty list when none exist
+    Given no stations exist
+    When I GET /api/stations
+    Then the response status is 200
+    And the response body is []
+
+  # SYS-03
+  Scenario: Get station by ID
+    Given station "Hamburg Hbf" exists with id 1
+    When I GET /api/stations/1
+    Then the response status is 200
+    And the response body contains { "id": 1, "name": "Hamburg Hbf" }
+
+  # SYS-03
+  Scenario: Get station by unknown ID returns 404
+    When I GET /api/stations/9999
+    Then the response status is 404
+----
+
+=== 5.2 Feature: Train Management
+
+[source,gherkin]
+----
+Feature: Train Management
+  As a hobbyist or agent
+  I want to create and retrieve trains
+  So that I can assign timetables to them
+
+  # UC-02 / SYS-04
+  Scenario: Create a train successfully
+    Given the system has no train named "IC 42"
+    When I POST /api/trains with body { "name": "IC 42" }
+    Then the response status is 201
+    And the response body contains an "id" field
+    And the response body contains { "name": "IC 42" }
+
+  # UC-02 / SYS-04 / BR-T01
+  Scenario: Reject duplicate train name
+    Given a train named "IC 42" already exists
+    When I POST /api/trains with body { "name": "IC 42" }
+    Then the response status is 409
+
+  # UC-02 / SYS-04
+  Scenario: Reject blank train name
+    When I POST /api/trains with body { "name": "" }
+    Then the response status is 400
+
+  # SYS-05
+  Scenario: List all trains
+    Given trains "IC 42" and "RE 7" exist
+    When I GET /api/trains
+    Then the response status is 200
+    And the response body is a list containing both trains
+
+  # SYS-06
+  Scenario: Get train by unknown ID returns 404
+    When I GET /api/trains/9999
+    Then the response status is 404
+----
+
+=== 5.3 Feature: Timetable Management
+
+[source,gherkin]
+----
+Feature: Timetable Management
+  As a hobbyist or agent
+  I want to create and view timetables
+  So that I can plan and review my model railroad schedule
+
+  Background:
+    Given train "IC 42" exists with id 1
+    And station "Hamburg Hbf" exists with id 1
+    And station "Bremen Hbf" exists with id 2
+    And station "Dortmund Hbf" exists with id 3
+
+  # UC-03 / SYS-07
+  Scenario: Create a timetable successfully
+    When I POST /api/timetables with body:
+      """
+      {
+        "trainId": 1,
+        "stops": [
+          { "stationId": 1, "arrivalTime": "09:00", "departureTime": "09:05" },
+          { "stationId": 2, "arrivalTime": "09:30", "departureTime": "09:35" },
+          { "stationId": 3, "arrivalTime": "10:00", "departureTime": "10:00" }
+        ]
+      }
+      """
+    Then the response status is 201
+    And the response body contains "id"
+    And the response body contains 3 stops in submitted order
+
+  # UC-03 / SYS-07 / BR-03
+  Scenario: Reject timetable with fewer than 2 stops
+    When I POST /api/timetables with only 1 stop
+    Then the response status is 400
+    And the response body contains { "rule": "BR-03" }
+
+  # UC-03 / SYS-07 / BR-01
+  Scenario: Reject stop where arrival is after departure
+    When I POST /api/timetables with a stop having arrivalTime "10:30" and departureTime "10:00"
+    Then the response status is 400
+    And the response body contains { "rule": "BR-01" }
+
+  # UC-03 / SYS-07 / BR-05
+  Scenario: Reject timetable where departure of stop n is after arrival of stop n+1
+    When I POST /api/timetables with stops where stop 0 departs at "09:40" and stop 1 arrives at "09:30"
+    Then the response status is 400
+    And the response body contains { "rule": "BR-05" }
+
+  # UC-03 / SYS-07 / BR-02
+  Scenario: Reject timetable overlapping an existing one for the same train
+    Given train "IC 42" already has a timetable from 09:00 to 10:00
+    When I POST /api/timetables for train "IC 42" with a time window from 09:30 to 11:00
+    Then the response status is 409
+    And the response body contains { "rule": "BR-02" }
+    And the response body contains "conflictingTimetableId"
+
+  # UC-03 / SYS-07
+  Scenario: Reject timetable referencing unknown train
+    When I POST /api/timetables with trainId 9999
+    Then the response status is 404
+
+  # UC-03 / SYS-07
+  Scenario: Reject timetable referencing unknown station
+    When I POST /api/timetables with a stop referencing stationId 9999
+    Then the response status is 404
+
+  # UC-04 / SYS-08
+  Scenario: List timetables for a train
+    Given train "IC 42" has one timetable
+    When I GET /api/trains/1/timetables
+    Then the response status is 200
+    And the response body contains the timetable with stops in order
+
+  # SYS-08
+  Scenario: List timetables returns empty list when train has none
+    Given train "IC 42" has no timetables
+    When I GET /api/trains/1/timetables
+    Then the response status is 200
+    And the response body is []
+
+  # SYS-08
+  Scenario: List timetables for unknown train returns 404
+    When I GET /api/trains/9999/timetables
+    Then the response status is 404
+
+  # UC-04 / SYS-09
+  Scenario: Get timetable by ID — stops returned in order
+    Given a timetable with id 7 exists with 3 stops
+    When I GET /api/timetables/7
+    Then the response status is 200
+    And stops are ordered by their order index ascending
+
+  # SYS-09
+  Scenario: Get timetable by unknown ID returns 404
+    When I GET /api/timetables/9999
+    Then the response status is 404
+
+  # BR-04
+  Scenario: Stop order is preserved regardless of submission order
+    When I POST /api/timetables with stops [Hamburg, Bremen, Dortmund] in that order
+    And I GET the resulting timetable by ID
+    Then the stops are returned as [Hamburg, Bremen, Dortmund] in that order
+----
+
+---
+
+// ============================================================
+// 6. Supplementary Specification
+// ============================================================
+
+== 6. Supplementary Specification
+
+=== 6.1 Entity Model
+
+[plantuml, entity-model, svg]
+----
+@startuml
+entity Train {
+  * id : Long <<PK>>
+  --
+  * name : String <<unique>>
+}
+
+entity Timetable {
+  * id : Long <<PK>>
+  --
+  * train_id : Long <<FK>>
+}
+
+entity Stop {
+  * timetable_id : Long <<FK>>
+  * stop_order : Integer
+  --
+  * station_id : Long <<FK>>
+  * arrival_time : Time
+  * departure_time : Time
+}
+
+entity Station {
+  * id : Long <<PK>>
+  --
+  * name : String <<unique>>
+}
+
+Train ||--o{ Timetable : "has"
+Timetable ||--|{ Stop : "contains (min 2)"
+Stop }o--|| Station : "references"
+@enduml
+----
+
+=== 6.2 Validation Rules Summary
+
+[cols="1,1,1,2", options="header"]
+|===
+| Rule | Layer | HTTP Error | Trigger
+
+| `name` non-blank | REST (Bean Validation) | 400 | POST /api/stations, POST /api/trains
+| `name` unique (case-insensitive) | Service | 409 | POST /api/stations, POST /api/trains
+| `trainId` exists | Service | 404 | POST /api/timetables
+| All `stationId` values exist | Service | 404 | POST /api/timetables
+| BR-03: ≥ 2 stops | Service | 400 | POST /api/timetables
+| BR-01: arrival ≤ departure per stop | Service | 400 | POST /api/timetables
+| BR-05: departure[n] ≤ arrival[n+1] | Service | 400 | POST /api/timetables
+| BR-02: no overlapping timetable | Service (DB query) | 409 | POST /api/timetables
+| BR-04: stop order preserved | Service (list order) | — | POST /api/timetables (invariant, not a rejection)
+|===
+
+=== 6.3 Interface Contract: Error Response
+
+All error responses share this JSON shape. Fields are included only when applicable.
+
+[source,json]
+----
+{
+  "rule":                  "BR-01",           // Business rule ID (optional)
+  "message":               "Human-readable explanation",
+  "field":                 "stops[1].arrivalTime",  // JSON path (optional)
+  "conflictingTimetableId": 3                 // Only for BR-02 / 409
+}
+----
+
+=== 6.4 Time Format
+
+All times are `HH:mm` (ISO 8601 partial time, 24-hour clock, no seconds).
+Examples: `09:05`, `14:30`, `00:00`.
+
+Timetables crossing midnight (e.g., departure `23:50`, arrival `00:10` next day) are out of scope for the MVP.
+
+=== 6.5 Traceability Matrix
+
+[cols="1,1,1,1", options="header"]
+|===
+| Use Case | Business Rules | System Use Cases | Gherkin Scenarios
+
+| UC-01 Create Station | BR-S01 | SYS-01, SYS-02, SYS-03 | Feature: Station Management
+| UC-02 Create Train | BR-T01 | SYS-04, SYS-05, SYS-06 | Feature: Train Management
+| UC-03 Schedule a Train | BR-01, BR-02, BR-03, BR-04, BR-05 | SYS-07 | Feature: Timetable Management (create scenarios)
+| UC-04 View Timetable | — | SYS-08, SYS-09 | Feature: Timetable Management (view scenarios)
+|===

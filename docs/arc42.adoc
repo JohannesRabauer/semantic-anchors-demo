@@ -467,9 +467,10 @@ The table in section 12 (Glossary) is authoritative — class names, field names
 |===
 | ADR | Title | Status | Date
 | link:adr/001-risk-classification-backend.md[ADR-001] | Risk Classification — backend | Proposed | 2026-05-07
+| link:adr/002-repository-pattern.md[ADR-002] | Use Repository Pattern over Active Record | Accepted | 2026-05-07
 |===
 
-_Further ADRs will be added here as architectural decisions are made (e.g., REST vs. GraphQL, validation strategy, ORM choice)._
+_Further ADRs will be added here as architectural decisions are made (e.g., REST vs. GraphQL, validation strategy)._
 
 // ============================================================
 // 10. Quality Requirements
@@ -516,7 +517,7 @@ Based on ISO 25010:
 | R-03 | No CI pipeline — broken builds go undetected | Add GitHub Actions workflow (mvn verify) | Medium
 | R-04 | No SAST — injection or ORM vulnerabilities undetected | Add Semgrep or CodeQL to CI (Tier 3 requirement per ADR-001) | High
 | R-05 | Database schema changes break existing data | Use Flyway for schema migrations from the first table | Medium
-| R-06 | Panache active record vs. repository pattern inconsistency | Decide one pattern (ADR needed); scaffold shows active record, PRD assumes repository | Low
+| R-06 ✅ | Panache active record vs. repository pattern inconsistency | Resolved by link:adr/002-repository-pattern.md[ADR-002]: Repository Pattern adopted | Closed
 |===
 
 // ============================================================
