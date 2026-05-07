@@ -1,0 +1,138 @@
+= Product Requirements Document: Model Railroad Timetable App
+:toc:
+:toc-title: Contents
+
+== Problem
+
+Model railroad enthusiasts need a way to plan and manage realistic train schedules for their layouts.
+No structured tool exists that treats a model railroad as a first-class scheduling domain.
+This application fills that gap — and serves as a live demonstration that a well-defined REST API (a Semantic Contract) makes an application controllable by an external agent (Claude Code) without embedding an LLM inside the system.
+
+== Goals
+
+. Provide a REST API that acts as a Semantic Contract: structured, predictable, machine-readable.
+. Enable an external agent (e.g., Claude Code via curl) to manage the full domain through that API.
+. Deliver an MVP covering stations, trains, and timetables end-to-end.
+. Demonstrate that Semantic Anchors make LLM-driven control reproducible and testable.
+
+== Personas
+
+=== Hobbyist (Primary User)
+A model railroad enthusiast who plans realistic schedules for their layout.
+Uses the Vaadin UI for visual interaction.
+Not technical — expects clear feedback and simple workflows.
+
+=== Agent (Claude Code)
+An external AI agent that controls the application through the REST API.
+Uses curl or equivalent CLI calls.
+Requires machine-readable JSON responses and consistent status codes.
+
+== Core Domain
+
+=== Entities
+
+Station:: A named stop on the railroad network (e.g., "Hamburg Hbf").
+Train:: A named train service (e.g., "IC 42").
+Timetable:: An ordered sequence of stops for a given train.
+Each stop records the station, an arrival time, and a departure time (clock-based, e.g., `10:00`).
+A train may have multiple timetables (e.g., a weekday and a weekend service).
+Timetables for the same train must not overlap in time.
+
+=== Business Rules
+
+BR-01:: Arrival time at a stop must be before or equal to departure time at the same stop.
+BR-02:: For a given train, no two timetables may have overlapping time windows.
+BR-03:: A timetable must have at least two stops.
+BR-04:: Stop order within a timetable is explicit and preserved.
+BR-05:: The departure time of a stop must be before or equal to the arrival time of the next stop.
+
+== MVP Feature Set (MoSCoW)
+
+=== Must Have
+
+* **Stations**: create, list, get by ID
+* **Trains**: create, list, get by ID
+* **Timetables**: create (with ordered stops including arrival/departure times), list for a train, get by ID
+* **Validation**: enforce BR-01 through BR-05 on timetable creation
+* **REST API**: JSON, predictable status codes, usable via curl
+
+=== Should Have
+
+* Delete station, train, timetable
+* Update timetable (add/remove/reorder stops)
+* Query: "which trains stop at station X?"
+* Query: "what is the next departure from station X after time T?"
+
+=== Could Have
+
+* Vaadin UI for visual timetable management
+* Import/export timetables as CSV or JSON file
+* Days-of-week flag per timetable (weekday / weekend / daily)
+
+=== Won't Have (in MVP)
+
+* User authentication
+* Real-time train position tracking
+* Conflict detection across different trains at the same station
+
+== REST API Contract (Semantic Contract)
+
+The REST API is the single source of truth for machine interaction.
+All endpoints return `application/json`.
+
+=== Stations
+
+[cols="1,2,3"]
+|===
+| Method | Path | Description
+| POST | `/api/stations` | Create a station
+| GET | `/api/stations` | List all stations
+| GET | `/api/stations/{id}` | Get station by ID
+|===
+
+=== Trains
+
+[cols="1,2,3"]
+|===
+| Method | Path | Description
+| POST | `/api/trains` | Create a train
+| GET | `/api/trains` | List all trains
+| GET | `/api/trains/{id}` | Get train by ID
+|===
+
+=== Timetables
+
+[cols="1,2,3"]
+|===
+| Method | Path | Description
+| POST | `/api/timetables` | Create a timetable with stops
+| GET | `/api/trains/{trainId}/timetables` | List timetables for a train
+| GET | `/api/timetables/{id}` | Get timetable by ID (including ordered stops)
+|===
+
+=== Status Codes
+
+[cols="1,3"]
+|===
+| Code | Meaning
+| 200 | OK
+| 201 | Created
+| 400 | Validation error (body contains field-level details)
+| 404 | Resource not found
+| 409 | Conflict (e.g., overlapping timetables)
+|===
+
+== Success Criteria
+
+. Claude Code can create stations, trains, and a timetable using only `curl` calls.
+. The API rejects invalid timetables (BR-01 through BR-05) with a `400` and a clear error message.
+. The API rejects overlapping timetables for the same train with a `409`.
+. A timetable GET response includes all stops in the correct order with arrival and departure times.
+. The Vaadin UI displays the timetable for a selected train.
+
+== Out of Scope
+
+* Authentication / authorisation
+* Multi-user concurrency
+* Physical track topology or routing
+* Real-time simulation

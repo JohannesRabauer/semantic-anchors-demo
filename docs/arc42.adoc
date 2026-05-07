@@ -1,0 +1,542 @@
+= arc42 Architecture Documentation: Model Railroad Timetable App
+:toc:
+:toc-title: Contents
+:toclevels: 3
+:icons: font
+:source-highlighter: rouge
+
+// ============================================================
+// 1. Introduction and Goals
+// ============================================================
+
+== 1. Introduction and Goals
+
+This document describes the architecture of a model railroad timetable application.
+The app lets hobbyists define trains, stations, and timetables for their layouts.
+It also demonstrates that a well-defined REST API — a *Semantic Contract* — enables an external AI agent (Claude Code) to control the system predictably without embedding an LLM inside the application.
+
+=== 1.1 Requirements Overview
+
+The functional requirements are detailed in link:prd.adoc[the PRD].
+The essentials in brief:
+
+* Manage *stations* — named stops on the railroad network.
+* Manage *trains* — named train services.
+* Manage *timetables* — ordered sequences of stops with clock-based arrival and departure times per stop.
+* Enforce five business rules (BR-01–BR-05) on timetable data.
+* Expose every operation through a *REST API* callable via curl.
+
+=== 1.2 Quality Goals
+
+[cols="1,2,3", options="header"]
+|===
+| Priority | Quality Goal | Motivation
+| 1 | *API contract stability* (Compatibility) | The REST API is the Semantic Contract. Breaking it breaks every curl script and any agent built on it.
+| 2 | *Functional correctness* (Reliability) | Timetable validation (BR-01–BR-05) must be deterministic. Wrong train times undermine the demo's credibility.
+| 3 | *Maintainability* (Modifiability) | The codebase is the live demo artefact. It must be readable, layered, and easy to extend during the session.
+| 4 | *Operability* (Usability for agents) | JSON responses must be self-describing. Error messages must identify the violated rule by ID (e.g., `BR-02`).
+|===
+
+=== 1.3 Stakeholders
+
+[cols="1,2,2", options="header"]
+|===
+| Role | Expectation | Contact point
+| Hobbyist | Visual UI to manage their layout's schedule | Vaadin frontend
+| Agent (Claude Code) | Machine-readable REST API, consistent status codes | REST API
+| Developer / Demo presenter | Clean, comprehensible code they can explain live | Source code + this doc
+|===
+
+// ============================================================
+// 2. Constraints
+// ============================================================
+
+== 2. Constraints
+
+=== 2.1 Technical Constraints
+
+[cols="1,3", options="header"]
+|===
+| Constraint | Reason
+| Java 21 + Quarkus | Technology stack fixed for the demo session
+| Vaadin for the UI | Technology stack fixed for the demo session
+| PostgreSQL | Relational database; chosen for strong data integrity guarantees
+| Docker Compose deployment | Only deployment mode in scope for the prototype
+| No authentication | Explicitly out of scope for the MVP (see PRD)
+|===
+
+=== 2.2 Organisational Constraints
+
+[cols="1,3", options="header"]
+|===
+| Constraint | Reason
+| Code is AI-generated (Claude Code) | This is the primary purpose of the demo — the architecture must be clear enough that AI generation works reliably
+| Single-developer prototype | No review pipeline beyond the demo session itself
+| Public demo repository | Code and docs are visible to the audience — quality must be presentation-ready
+|===
+
+// ============================================================
+// 3. System Scope and Context
+// ============================================================
+
+== 3. System Scope and Context
+
+=== 3.1 Business Context
+
+The system manages model railroad timetables.
+Two types of actors interact with it: a human hobbyist through the UI, and an external AI agent through the REST API.
+The application stores all data in PostgreSQL.
+
+[plantuml, context-diagram, svg]
+----
+@startuml
+!include https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/master/C4_Context.puml
+
+Person(hobbyist, "Hobbyist", "Model railroad enthusiast.\nManages trains, stations, timetables.")
+Person_Ext(agent, "Agent (Claude Code)", "External AI agent.\nControls the app via REST API and curl.")
+
+System(app, "Timetable App", "Manage trains, stations, and timetables\nfor a model railroad layout.")
+
+System_Ext(db, "PostgreSQL", "Stores all domain data.")
+
+Rel(hobbyist, app, "Uses", "Vaadin UI / HTTP")
+Rel(agent, app, "Controls", "REST API / curl / JSON")
+Rel(app, db, "Reads and writes", "JDBC")
+
+@enduml
+----
+
+=== 3.2 Technical Context
+
+[cols="1,2,2", options="header"]
+|===
+| Interface | Counterpart | Protocol / Format
+| Vaadin UI | Hobbyist (browser) | HTTP / HTML + WebSocket (Vaadin)
+| REST API | Agent (Claude Code) | HTTP / JSON — the Semantic Contract
+| JDBC | PostgreSQL | TCP / JDBC (Quarkus Datasource)
+|===
+
+// ============================================================
+// 4. Solution Strategy
+// ============================================================
+
+== 4. Solution Strategy
+
+=== The REST API is the Semantic Contract
+
+The REST API is not just a technical interface — it is the *primary design artefact*.
+Every resource, every status code, every error message is a semantic commitment.
+Claude Code uses the API as a CLI: it reads the contract, forms a curl command, and the system responds deterministically.
+This is what distinguishes Semantic Anchors from vibe coding: the LLM is outside the system, constrained by a contract it cannot break.
+
+=== Layered Architecture with DDD
+
+The backend follows a classic four-layer architecture aligned with Domain-Driven Design:
+
+* *REST Layer* — receives HTTP requests, validates input, delegates to the service layer. Exposes DTOs only.
+* *Application / Service Layer* — orchestrates domain logic, enforces business rules.
+* *Domain Layer* — core entities (`Train`, `Station`, `Timetable`, `Stop`) and business rule invariants.
+* *Infrastructure Layer* — Hibernate/Panache repositories, database mapping.
+
+Dependencies point inward. No domain entity crosses a layer boundary — DTOs are mapped explicitly at every seam.
+
+=== Technology Choices
+
+[cols="1,2,3", options="header"]
+|===
+| Decision | Choice | Rationale
+| Backend framework | Quarkus | Fast startup, Panache ORM, native Vaadin integration
+| UI | Vaadin | Server-side Java UI — no separate frontend project
+| ORM | Hibernate + Panache | Reduces boilerplate for simple CRUD; repository pattern for domain logic
+| Database | PostgreSQL | Strong constraint enforcement (unique indexes, foreign keys)
+| Deployment | Docker Compose | Single command to start both app and DB
+|===
+
+// ============================================================
+// 5. Building Block View
+// ============================================================
+
+== 5. Building Block View
+
+=== 5.1 Level 1 — System (Whitebox)
+
+[plantuml, container-diagram, svg]
+----
+@startuml
+!include https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/master/C4_Container.puml
+
+Person(hobbyist, "Hobbyist")
+Person_Ext(agent, "Agent (Claude Code)")
+
+System_Boundary(app_boundary, "Timetable App") {
+    Container(ui, "Vaadin UI", "Java / Vaadin", "Visual interface for managing\ntrains, stations, timetables.")
+    Container(api, "REST API", "Java / Quarkus / JAX-RS", "Semantic Contract:\nJSON endpoints for all domain operations.")
+    Container(domain, "Domain + Services", "Java", "Business rules BR-01–BR-05,\ndomain entities, application services.")
+    Container(infra, "Infrastructure", "Hibernate / Panache", "JPA repositories, DB mapping.")
+}
+
+ContainerDb(db, "PostgreSQL", "PostgreSQL 16", "Persists trains, stations,\ntimetables, and stops.")
+
+Rel(hobbyist, ui, "Uses", "HTTP / Vaadin")
+Rel(agent, api, "Controls", "HTTP / JSON / curl")
+Rel(ui, domain, "Calls")
+Rel(api, domain, "Calls")
+Rel(domain, infra, "Uses")
+Rel(infra, db, "Reads/Writes", "JDBC")
+
+@enduml
+----
+
+=== 5.2 Level 2 — Backend (Whitebox)
+
+[plantuml, component-diagram, svg]
+----
+@startuml
+!include https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/master/C4_Component.puml
+
+Container_Boundary(api_boundary, "REST API Layer") {
+    Component(stationResource, "StationResource", "JAX-RS", "POST /api/stations\nGET  /api/stations\nGET  /api/stations/{id}")
+    Component(trainResource, "TrainResource", "JAX-RS", "POST /api/trains\nGET  /api/trains\nGET  /api/trains/{id}")
+    Component(timetableResource, "TimetableResource", "JAX-RS", "POST /api/timetables\nGET  /api/trains/{id}/timetables\nGET  /api/timetables/{id}")
+}
+
+Container_Boundary(svc_boundary, "Service Layer") {
+    Component(stationService, "StationService", "CDI Bean", "Manage stations")
+    Component(trainService, "TrainService", "CDI Bean", "Manage trains")
+    Component(timetableService, "TimetableService", "CDI Bean", "Create timetables,\nenforce BR-01–BR-05")
+}
+
+Container_Boundary(domain_boundary, "Domain") {
+    Component(train, "Train", "JPA Entity", "name")
+    Component(station, "Station", "JPA Entity", "name")
+    Component(timetable, "Timetable", "JPA Entity", "train, stops")
+    Component(stop, "Stop", "JPA Embeddable", "station, arrivalTime, departureTime, order")
+}
+
+Container_Boundary(repo_boundary, "Infrastructure") {
+    Component(stationRepo, "StationRepository", "Panache", "CRUD for Station")
+    Component(trainRepo, "TrainRepository", "Panache", "CRUD for Train")
+    Component(timetableRepo, "TimetableRepository", "Panache", "CRUD for Timetable")
+}
+
+Rel(stationResource, stationService, "calls")
+Rel(trainResource, trainService, "calls")
+Rel(timetableResource, timetableService, "calls")
+Rel(stationService, stationRepo, "uses")
+Rel(trainService, trainRepo, "uses")
+Rel(timetableService, timetableRepo, "uses")
+Rel(timetableService, trainRepo, "reads")
+Rel(timetableService, stationRepo, "reads")
+
+@enduml
+----
+
+=== 5.3 Building Block Responsibilities
+
+[cols="1,3", options="header"]
+|===
+| Building Block | Responsibility
+| `StationResource` | Accept and validate HTTP input; map to/from `StationDTO`; delegate to `StationService`
+| `TrainResource` | Accept and validate HTTP input; map to/from `TrainDTO`; delegate to `TrainService`
+| `TimetableResource` | Accept `TimetableCreateRequest` (with ordered stops); delegate to `TimetableService`; return `TimetableDTO`
+| `TimetableService` | Enforce BR-01–BR-05; detect overlapping timetables (BR-02); persist via repository
+| `StationService` | Manage station lifecycle; detect duplicate names
+| `TrainService` | Manage train lifecycle; detect duplicate names
+| `StationRepository` | Panache repository; custom query for "trains stopping at station X"
+| `TimetableRepository` | Panache repository; custom query to find overlapping time windows for a train
+|===
+
+// ============================================================
+// 6. Runtime View
+// ============================================================
+
+== 6. Runtime View
+
+=== 6.1 Scenario: Agent Creates a Timetable
+
+The primary success scenario: Claude Code sends a single POST request to create a complete timetable with all stops in one call.
+
+[plantuml, seq-create-timetable, svg]
+----
+@startuml
+skinparam sequenceArrowThickness 2
+
+actor "Agent\n(Claude Code)" as agent
+participant "TimetableResource\n(REST)" as res
+participant "TimetableService" as svc
+participant "TimetableRepository" as repo
+database "PostgreSQL" as db
+
+agent -> res : POST /api/timetables\n{ trainId, stops: [{stationId, arrival, departure}...] }
+res -> svc : createTimetable(request)
+
+svc -> svc : validate BR-03 (≥ 2 stops)
+svc -> svc : validate BR-01 (arrival ≤ departure per stop)
+svc -> svc : validate BR-05 (departure[n] ≤ arrival[n+1])
+svc -> repo : findOverlappingTimetables(trainId, start, end)
+repo -> db : SELECT ...
+db --> repo : []
+svc -> svc : validate BR-02 (no overlap — passes)
+svc -> repo : persist(timetable)
+repo -> db : INSERT ...
+db --> repo : ok
+repo --> svc : timetable (with id)
+svc --> res : TimetableDTO
+res --> agent : 201 Created\n{ id, trainId, stops: [...] }
+
+@enduml
+----
+
+=== 6.2 Scenario: Validation Failure (BR-01)
+
+The API rejects a timetable where arrival time is after departure time at a stop.
+
+[plantuml, seq-validation-failure, svg]
+----
+@startuml
+skinparam sequenceArrowThickness 2
+
+actor "Agent\n(Claude Code)" as agent
+participant "TimetableResource\n(REST)" as res
+participant "TimetableService" as svc
+
+agent -> res : POST /api/timetables\n{ stops: [{arrival: "10:30", departure: "10:00"}] }
+res -> svc : createTimetable(request)
+svc -> svc : validate BR-01\narrival (10:30) > departure (10:00) — FAIL
+svc --> res : ValidationException("BR-01: arrival must not be after departure")
+res --> agent : 400 Bad Request\n{ rule: "BR-01", message: "..." }
+
+@enduml
+----
+
+=== 6.3 Scenario: Hobbyist Views Timetable in UI
+
+[plantuml, seq-ui-view, svg]
+----
+@startuml
+skinparam sequenceArrowThickness 2
+
+actor "Hobbyist" as user
+participant "Vaadin UI\n(MainView)" as ui
+participant "TimetableService" as svc
+database "PostgreSQL" as db
+
+user -> ui : selects train "IC 42"
+ui -> svc : getTimetablesForTrain(trainId)
+svc -> db : SELECT * FROM timetable WHERE train_id = ?
+db --> svc : [timetable rows + stops]
+svc --> ui : List<TimetableDTO>
+ui --> user : renders timetable grid with stops
+
+@enduml
+----
+
+// ============================================================
+// 7. Deployment View
+// ============================================================
+
+== 7. Deployment View
+
+=== 7.1 Infrastructure
+
+The application runs as two Docker containers managed by Docker Compose.
+
+[plantuml, deployment-diagram, svg]
+----
+@startuml
+node "Host Machine" {
+    node "Docker Compose" {
+        node "Container: app\n(port 8080)" {
+            artifact "semantic-anchors-demo.jar\n(Quarkus + Vaadin)"
+        }
+        node "Container: db\n(port 15432)" {
+            database "PostgreSQL 16\n(data: ./db/data/)"
+        }
+    }
+    actor "Hobbyist Browser\n→ localhost:8080"
+    actor "Agent (curl)\n→ localhost:8080/api/..."
+}
+
+[Container: app\n(port 8080)] --> [Container: db\n(port 15432)] : JDBC\n(internal Docker network)
+
+@enduml
+----
+
+=== 7.2 Configuration
+
+[cols="1,2,2", options="header"]
+|===
+| Service | Host Port | Environment Variables
+| `app` (Quarkus + Vaadin) | 8080 | `QUARKUS_DATASOURCE_JDBC_URL`, `QUARKUS_DATASOURCE_USERNAME`
+| `db` (PostgreSQL) | 15432 | `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`
+|===
+
+The database data directory is bind-mounted to `./db/data/` — data survives container restarts.
+
+// ============================================================
+// 8. Cross-Cutting Concepts
+// ============================================================
+
+== 8. Cross-Cutting Concepts
+
+=== 8.1 Domain Model
+
+[plantuml, domain-model, svg]
+----
+@startuml
+entity Train {
+  + id : Long
+  --
+  + name : String
+}
+
+entity Timetable {
+  + id : Long
+  --
+  + train : Train
+}
+
+entity Stop {
+  + order : Integer
+  --
+  + station : Station
+  + arrivalTime : LocalTime
+  + departureTime : LocalTime
+}
+
+entity Station {
+  + id : Long
+  --
+  + name : String
+}
+
+Train "1" -- "0..*" Timetable : has >
+Timetable "1" *-- "2..*" Stop : contains >
+Stop "0..*" --> "1" Station : references >
+
+@enduml
+----
+
+=== 8.2 Validation
+
+Business rules are enforced in `TimetableService`, not in the REST layer.
+This keeps the REST layer thin and makes the rules testable without an HTTP stack.
+
+[cols="1,2,2", options="header"]
+|===
+| Rule | Description | HTTP response on violation
+| BR-01 | `arrivalTime ≤ departureTime` at each stop | 400 — field-level error with rule ID
+| BR-02 | No overlapping timetables for the same train | 409 — conflict with existing timetable ID
+| BR-03 | At least two stops per timetable | 400 — minimum stops violated
+| BR-04 | Stop order is explicit and preserved | Enforced by ordered list; not a runtime check
+| BR-05 | `departure[n] ≤ arrival[n+1]` | 400 — field-level error with stop indices
+|===
+
+=== 8.3 Error Response Format
+
+All error responses follow a consistent JSON structure so the agent can parse them programmatically:
+
+[source,json]
+----
+{
+  "rule": "BR-01",
+  "message": "Arrival time 10:30 is after departure time 10:00 at stop 2 (Hamburg Hbf)",
+  "field": "stops[1].arrivalTime"
+}
+----
+
+=== 8.4 Layer Boundary Rules
+
+* REST resources accept and return DTOs only — never JPA entities.
+* Services return domain objects internally; map to DTOs at the resource boundary.
+* No `@Transactional` in the REST layer — transactions belong to the service layer.
+* No SQL in service classes — all queries live in repositories.
+
+=== 8.5 Ubiquitous Language
+
+Code uses the same terms as the domain.
+The table in section 12 (Glossary) is authoritative — class names, field names, and API paths must match it.
+
+// ============================================================
+// 9. Architecture Decisions
+// ============================================================
+
+== 9. Architecture Decisions
+
+[cols="1,2,1,1", options="header"]
+|===
+| ADR | Title | Status | Date
+| link:adr/001-risk-classification-backend.md[ADR-001] | Risk Classification — backend | Proposed | 2026-05-07
+|===
+
+_Further ADRs will be added here as architectural decisions are made (e.g., REST vs. GraphQL, validation strategy, ORM choice)._
+
+// ============================================================
+// 10. Quality Requirements
+// ============================================================
+
+== 10. Quality Requirements
+
+=== 10.1 Quality Tree
+
+Based on ISO 25010:
+
+* *Functional Suitability*
+** Functional correctness: timetable validation enforces BR-01–BR-05 without exception
+* *Compatibility*
+** Interoperability: REST API responses are self-describing JSON, parseable without documentation
+* *Reliability*
+** Fault tolerance: invalid input returns structured errors, never 500
+* *Maintainability*
+** Modularity: each layer is independently testable; domain logic has no HTTP dependency
+** Modifiability: adding a new endpoint does not require changes below the REST layer
+
+=== 10.2 Quality Scenarios
+
+[cols="1,2,2,2", options="header"]
+|===
+| ID | Stimulus | Response | Measure
+| QS-01 | Agent sends a POST with BR-01 violated | API returns 400 with `rule: "BR-01"` | Response time < 100 ms; rule ID present in body
+| QS-02 | Agent sends a POST with overlapping timetable | API returns 409 with conflicting timetable ID | Conflict correctly detected in all edge cases
+| QS-03 | Hobbyist selects a train in the UI | Timetable grid renders with correct stop order | Stop sequence matches database order
+| QS-04 | Developer adds a new REST endpoint | No changes required below the service layer | Zero modifications to domain or infrastructure
+|===
+
+// ============================================================
+// 11. Risks and Technical Debt
+// ============================================================
+
+== 11. Risks and Technical Debt
+
+[cols="1,2,2,1", options="header"]
+|===
+| ID | Risk | Mitigation | Priority
+| R-01 | AI-generated code may introduce subtle validation bugs (e.g., off-by-one in time comparison) | Unit tests reference Use Case ID; each BR gets a dedicated test | High
+| R-02 | REST API breaks between demo iterations without a contract test | Snapshot/contract tests against the OpenAPI spec | Medium
+| R-03 | No CI pipeline — broken builds go undetected | Add GitHub Actions workflow (mvn verify) | Medium
+| R-04 | No SAST — injection or ORM vulnerabilities undetected | Add Semgrep or CodeQL to CI (Tier 3 requirement per ADR-001) | High
+| R-05 | Database schema changes break existing data | Use Flyway for schema migrations from the first table | Medium
+| R-06 | Panache active record vs. repository pattern inconsistency | Decide one pattern (ADR needed); scaffold shows active record, PRD assumes repository | Low
+|===
+
+// ============================================================
+// 12. Glossary
+// ============================================================
+
+== 12. Glossary
+
+[cols="1,3", options="header"]
+|===
+| Term | Definition
+| *Agent* | An external AI system (here: Claude Code) that controls the application via its REST API. Not embedded in the app.
+| *Arrival time* | The clock time at which a train arrives at a stop. Format: `HH:mm`.
+| *Departure time* | The clock time at which a train departs from a stop. Format: `HH:mm`.
+| *REST API* | The HTTP/JSON interface exposed by the backend. The primary Semantic Contract.
+| *Semantic Anchor* | A named, well-defined concept in the system that the LLM can reliably refer to without ambiguity.
+| *Semantic Contract* | A machine-readable, stable interface contract between the application and its callers (human or agent).
+| *Station* | A named stop on the model railroad network. Maps to class `Station`.
+| *Stop* | A single entry in a timetable: station + arrival time + departure time + order index. Maps to class `Stop`.
+| *Timetable* | An ordered sequence of stops assigned to one train. Maps to class `Timetable`.
+| *Train* | A named train service (e.g., "IC 42"). Maps to class `Train`.
+| *Vibe coding* | Informal, prompt-driven code generation without explicit contracts or architecture — what this project avoids.
+|===
